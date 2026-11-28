@@ -101,22 +101,45 @@ export function registerAttributeTools(
     },
     async ({ attributeId }) => {
       try {
+        const startedAt = Date.now();
         const a = await client.getAttribute(attributeId);
-        let correlatedAttribute: (typeof a) | undefined;
+        let eventInfo: string | undefined;
+        let correlations: Array<{ id: string; value: string; type: string; event_id: string }> | undefined;
+        let correlationsCapped = false;
         let correlationsError: string | undefined;
         try {
-          const matches = await client.searchAttributes({ id: attributeId, includeCorrelations: true, limit: 1 });
-          correlatedAttribute = matches.find((match) => match.id === attributeId);
+          const remainingBudgetMs = client.requestTimeoutMs - (Date.now() - startedAt);
+          if (remainingBudgetMs <= 0) {
+            throw new Error("Correlation lookup budget expired");
+          }
+
+          const matches = await client.searchAttributes({
+            id: a.id,
+            includeCorrelations: true,
+            limit: 1,
+            timeoutMs: Math.min(5000, remainingBudgetMs),
+          });
+          const correlatedAttribute = matches.find(
+            (match) => match !== null && typeof match === "object" && match.id === a.id
+          );
+          if (correlatedAttribute) {
+            eventInfo = correlatedAttribute.Event?.info;
+            const candidateRelated = correlatedAttribute.RelatedAttribute;
+            const related = Array.isArray(candidateRelated)
+              ? candidateRelated.filter((entry) => entry !== null && typeof entry === "object" && !Array.isArray(entry))
+              : [];
+            const projected = related.slice(0, ATTRIBUTE_MAX_CORRELATIONS).map((correlation) => ({
+              id: correlation.id,
+              value: correlation.value,
+              type: correlation.type,
+              event_id: correlation.event_id,
+            }));
+            correlations = projected.length ? projected : undefined;
+            correlationsCapped = related.length > ATTRIBUTE_MAX_CORRELATIONS;
+          }
         } catch {
           correlationsError = "Correlations unavailable; attribute details are still available.";
         }
-        const related = correlatedAttribute?.RelatedAttribute || [];
-        const correlations = related.slice(0, ATTRIBUTE_MAX_CORRELATIONS).map((correlation) => ({
-          id: correlation.id,
-          value: correlation.value,
-          type: correlation.type,
-          event_id: correlation.event_id,
-        }));
 
         const result = {
           id: a.id,
@@ -132,9 +155,9 @@ export function registerAttributeTools(
           disable_correlation: a.disable_correlation,
           deleted: a.deleted,
           tags: (a.Tag || []).map((t) => t.name),
-          ...(correlatedAttribute?.Event?.info ? { event_info: correlatedAttribute.Event.info } : {}),
-          ...(correlations.length ? { correlations } : {}),
-          ...(related.length > ATTRIBUTE_MAX_CORRELATIONS ? { correlations_capped: true } : {}),
+          ...(eventInfo ? { event_info: eventInfo } : {}),
+          ...(correlations ? { correlations } : {}),
+          ...(correlationsCapped ? { correlations_capped: true } : {}),
           ...(correlationsError ? { correlations_error: correlationsError } : {}),
         };
 
