@@ -95,7 +95,7 @@ Claude Desktop reads this from `~/Library/Application Support/Claude/claude_desk
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `MISP_URL` | Yes | - | MISP instance base URL. Must be `https://`; plain `http://` is accepted only for `localhost`, `127.0.0.1`, and `[::1]`. Credentials, query strings, and fragments are rejected. |
+| `MISP_URL` | Yes | - | MISP instance base URL. Must be `https://`; plain `http://` is accepted only for `localhost`, `127.0.0.1`, and `[::1]`. Credentials, query strings, and fragments are rejected. | <!-- content-guard: allow infrastructure/localhost-bare --> <!-- content-guard: allow infrastructure/loopback-ipv4 -->
 | `MISP_API_KEY` | Yes | - | API authentication key |
 | `MISP_VERIFY_SSL` | No | `true` | Set `false` (or `0`) for self-signed certs. Accepts `true`, `1`, `false`, `0`, case-insensitive. |
 | `MISP_TIMEOUT` | No | `30` | Request timeout in seconds (positive integer, 1–3600) |

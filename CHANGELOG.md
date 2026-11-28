@@ -24,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Every tool declares MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) from one table in `src/tool-specs.ts`.
 - Upstream error bodies are no longer returned. Errors carry the HTTP status class, plus a short, redacted `message` for 4xx responses, and the API key is redacted from every error a tool returns.
 - `misp_add_attributes_bulk` accepts 1 to 100 attributes, stops after five consecutive failures, and reports succeeded, failed, and skipped items with a partial-update warning. `misp_get_related_events` caps `maxAttributes` at 50 and `perAttributeLimit` at 500; tag lists are capped at 20 and object attribute lists at 100.
-- `MISP_URL` must be `https://` (plain `http://` only for `localhost`, `127.0.0.1`, `[::1]`) and may not contain credentials, a query string, or a fragment.
+- `MISP_URL` must be `https://` (plain `http://` only for `localhost`, `127.0.0.1`, `[::1]`) and may not contain credentials, a query string, or a fragment. <!-- content-guard: allow infrastructure/localhost-bare --> <!-- content-guard: allow infrastructure/loopback-ipv4 -->
 - Publish workflows pin third-party actions to commit SHAs and install an exact npm version instead of `npm@latest`.
 
 ### Added
