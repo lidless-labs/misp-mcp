@@ -23,6 +23,9 @@ export const MAX_TAGS_PER_CALL = 20;
 /** misp_get_related_events: source attributes to correlate, including repeated values. */
 export const CORRELATION_MAX_ATTRIBUTES = 50;
 
+/** Correlated attributes returned by one misp_get_attribute call. */
+export const ATTRIBUTE_MAX_CORRELATIONS = 20;
+
 /** misp_get_related_events: matches fetched per attribute. */
 export const CORRELATION_MAX_PER_ATTRIBUTE = 500;
 

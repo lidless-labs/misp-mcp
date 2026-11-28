@@ -31,6 +31,17 @@ function respond(body: unknown, status = 200) {
   );
 }
 
+function respondAttributeReadAndSearch(searchBody: unknown, searchStatus = 200) {
+  vi.mocked(fetch).mockReset().mockImplementation(async (input) => {
+    const isSearch = String(input).endsWith("/attributes/restSearch");
+    return {
+      ok: isSearch ? searchStatus >= 200 && searchStatus < 300 : true,
+      status: isSearch ? searchStatus : 200,
+      text: () => Promise.resolve(JSON.stringify(isSearch ? searchBody : { Attribute: attribute })),
+    } as Response;
+  });
+}
+
 function lastCall() {
   const [url, init] = vi.mocked(fetch).mock.calls[0] as unknown as [string, { method: string; body?: string }];
   return { url, method: init.method, body: init.body ? JSON.parse(init.body) : undefined };
@@ -102,9 +113,9 @@ describe("MispClient attribute read and edit", () => {
 });
 
 describe("misp_get_attribute and misp_update_attribute tools", () => {
-  function setup(policy = ALLOW_ALL_MUTATIONS) {
+  function setup(policy = ALLOW_ALL_MUTATIONS, timeout = config.timeout) {
     const harness = createToolHarness();
-    registerAttributeTools(harness.mockServer, new MispClient(config), policy);
+    registerAttributeTools(harness.mockServer, new MispClient({ ...config, timeout }), policy);
     return harness;
   }
 
@@ -112,12 +123,169 @@ describe("misp_get_attribute and misp_update_attribute tools", () => {
     vi.mocked(fetch).mockReset();
   });
 
-  it("misp_get_attribute returns the attribute and its tags", async () => {
-    respond({ Attribute: attribute });
+  it("misp_get_attribute returns the attribute, tags, and bounded correlations", async () => {
+    const related = Array.from({ length: 24 }, (_, index) => ({
+      id: String(100 + index),
+      value: `related-${index}.example`,
+      type: "domain",
+      event_id: String(200 + index),
+      uuid: "must-not-be-returned",
+      comment: "must not be returned",
+      Tag: [{ name: "must-not-be-returned" }],
+    }));
+    vi.mocked(fetch).mockReset().mockImplementation(async (input) => {
+      const url = String(input);
+      const body = url.endsWith("/attributes/restSearch")
+        ? { response: { Attribute: [{ ...attribute, Event: { info: "Owning event summary" }, RelatedAttribute: related }] } }
+        : { Attribute: attribute };
+      return {
+        ok: true,
+        status: 200,
+        text: () => Promise.resolve(JSON.stringify(body)),
+      } as Response;
+    });
     const result = (await setup().handlers.get("misp_get_attribute")!({ attributeId: "7" })) as TextResult;
     const data = JSON.parse(result.content[0].text);
-    expect(data).toMatchObject({ id: "7", event_id: "3", value: "bad.example", tags: ["tlp:amber"] });
+    expect(data).toMatchObject({ id: "7", event_id: "3", value: "bad.example", tags: ["tlp:amber"], event_info: "Owning event summary" });
+    const searchCall = vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith("/attributes/restSearch"));
+    expect(searchCall).toBeDefined();
+    const [, searchInit] = searchCall as unknown as [string, { method: string; body: string }];
+    expect(searchInit.method).toBe("POST");
+    expect(JSON.parse(searchInit.body)).toEqual({ returnFormat: "json", limit: 1, id: "7", includeCorrelations: 1 });
+    expect(data.correlations).toHaveLength(20);
+    expect(data.correlations_capped).toBe(true);
+    expect(data.correlations[0]).toEqual({ id: "100", value: "related-0.example", type: "domain", event_id: "200" });
+    expect(Object.keys(data.correlations[0]).sort()).toEqual(["event_id", "id", "type", "value"]);
+  });
+
+  it("misp_get_attribute skips malformed correlations before applying the cap", async () => {
+    const valid = Array.from({ length: 20 }, (_, index) => ({
+      id: String(100 + index),
+      value: `related-${index}.example`,
+      type: "domain",
+      event_id: String(200 + index),
+    }));
+    respondAttributeReadAndSearch({
+      response: { Attribute: [{ ...attribute, RelatedAttribute: [{}, ...valid] }] },
+    });
+
+    const result = (await setup().handlers.get("misp_get_attribute")!({ attributeId: "7" })) as TextResult;
+    const data = JSON.parse(result.content[0].text);
+    expect(data.correlations).toHaveLength(20);
+    expect(data.correlations[0]).toEqual(valid[0]);
+    expect(data.correlations[19]).toEqual(valid[19]);
+    expect(data).not.toHaveProperty("correlations_capped");
+  });
+
+  it("misp_get_attribute selects its correlation row when restSearch returns multiple matches", async () => {
+    respondAttributeReadAndSearch({
+      response: {
+        Attribute: [
+          { ...attribute, id: "8", Event: { info: "Wrong event" }, RelatedAttribute: [{ id: "wrong" }] },
+          { ...attribute, Event: { info: "Owning event summary" }, RelatedAttribute: [{ id: "100", value: "related.example", type: "domain", event_id: "200" }] },
+        ],
+      },
+    });
+
+    const result = (await setup().handlers.get("misp_get_attribute")!({ attributeId: "7" })) as TextResult;
+    const data = JSON.parse(result.content[0].text);
+    expect(data.event_info).toBe("Owning event summary");
+    expect(data.correlations).toEqual([{ id: "100", value: "related.example", type: "domain", event_id: "200" }]);
+  });
+
+  it("misp_get_attribute uses the canonical numeric ID for UUID lookups", async () => {
+    respondAttributeReadAndSearch({
+      response: { Attribute: [{ ...attribute, RelatedAttribute: [{ id: "100", value: "related.example", type: "domain", event_id: "200" }] }] },
+    });
+
+    const result = (await setup().handlers.get("misp_get_attribute")!({ attributeId: attribute.uuid })) as TextResult;
+    const data = JSON.parse(result.content[0].text);
+    const searchCall = vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith("/attributes/restSearch"));
+    expect(searchCall).toBeDefined();
+    const [, searchInit] = searchCall as unknown as [string, { body: string }];
+    expect(JSON.parse(searchInit.body).id).toBe("7");
+    expect(data.correlations).toHaveLength(1);
+  });
+
+  it("misp_get_attribute skips null correlation entries", async () => {
+    respondAttributeReadAndSearch({
+      response: {
+        Attribute: [null, { ...attribute, RelatedAttribute: [null, { id: "100", value: "related.example", type: "domain", event_id: "200" }] }],
+      },
+    });
+
+    const result = (await setup().handlers.get("misp_get_attribute")!({ attributeId: "7" })) as TextResult;
+    const data = JSON.parse(result.content[0].text);
+    expect(result.isError).toBeUndefined();
+    expect(data.correlations).toEqual([{ id: "100", value: "related.example", type: "domain", event_id: "200" }]);
+  });
+
+  it("misp_get_attribute ignores a non-array RelatedAttribute", async () => {
+    respondAttributeReadAndSearch({
+      response: { Attribute: [{ ...attribute, RelatedAttribute: { id: "100", value: "related.example" } }] },
+    });
+
+    const result = (await setup().handlers.get("misp_get_attribute")!({ attributeId: "7" })) as TextResult;
+    const data = JSON.parse(result.content[0].text);
+    expect(result.isError).toBeUndefined();
     expect(data).not.toHaveProperty("correlations");
+    expect(data).not.toHaveProperty("correlations_error");
+  });
+
+  it("misp_get_attribute cancels a stalled correlation lookup within the remaining timeout budget", async () => {
+    let searchWasAborted = false;
+    const requestTimeouts: number[] = [];
+    const realSetTimeout = globalThis.setTimeout;
+    const timeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    timeoutSpy.mockImplementation((...args) => {
+      requestTimeouts.push(Number(args[1]));
+      return realSetTimeout(...args);
+    });
+    vi.mocked(fetch).mockReset().mockImplementation(async (input, init) => {
+      if (String(input).endsWith("/attributes/restSearch")) {
+        return await new Promise<Response>((_resolve, reject) => {
+          const signal = init?.signal;
+          signal?.addEventListener("abort", () => {
+            searchWasAborted = true;
+            reject(new DOMException("aborted", "AbortError"));
+          }, { once: true });
+        });
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: () => new Promise((resolve) => realSetTimeout(() => resolve(JSON.stringify({ Attribute: attribute })), 40)),
+      } as Response;
+    });
+
+    let result: TextResult;
+    try {
+      result = (await setup(ALLOW_ALL_MUTATIONS, 180).handlers.get("misp_get_attribute")!({ attributeId: "7" })) as TextResult;
+      expect(requestTimeouts).toHaveLength(2);
+      expect(requestTimeouts[0]).toBe(180);
+      expect(requestTimeouts[1]).toBeGreaterThan(0);
+      expect(requestTimeouts[1]).toBeLessThan(requestTimeouts[0]);
+    } finally {
+      timeoutSpy.mockRestore();
+    }
+
+    const data = JSON.parse(result.content[0].text);
+    expect(searchWasAborted).toBe(true);
+    expect(result.isError).toBeUndefined();
+    expect(data.id).toBe("7");
+    expect(data.correlations_error).toBe("Correlations unavailable; attribute details are still available.");
+  });
+
+  it.each([403, 500])("misp_get_attribute preserves the direct result when correlation lookup returns HTTP %i", async (status) => {
+    respondAttributeReadAndSearch({ message: "sensitive upstream response body" }, status);
+
+    const result = (await setup().handlers.get("misp_get_attribute")!({ attributeId: "7" })) as TextResult;
+    const data = JSON.parse(result.content[0].text);
+    expect(result.isError).toBeUndefined();
+    expect(data).toMatchObject({ id: "7", event_id: "3", value: "bad.example", tags: ["tlp:amber"] });
+    expect(data.correlations_error).toBe("Correlations unavailable; attribute details are still available.");
+    expect(data).not.toHaveProperty("correlations");
+    expect(result.content[0].text).not.toContain("sensitive upstream response body");
   });
 
   it("misp_get_attribute reports an upstream error", async () => {

@@ -113,23 +113,30 @@ export class MispClient {
     });
   }
 
+  get requestTimeoutMs(): number {
+    return this.timeout;
+  }
+
   private async request<T>(
     method: string,
     path: string,
     body?: unknown,
-    rawResponse?: false
+    rawResponse?: false,
+    timeoutMs?: number
   ): Promise<T>;
   private async request(
     method: string,
     path: string,
     body: unknown,
-    rawResponse: true
+    rawResponse: true,
+    timeoutMs?: number
   ): Promise<string>;
   private async request<T>(
     method: string,
     path: string,
     body?: unknown,
-    rawResponse = false
+    rawResponse = false,
+    timeoutMs = this.timeout
   ): Promise<T | string> {
     const url = `${this.baseUrl}${path}`;
 
@@ -144,7 +151,7 @@ export class MispClient {
     const timeoutId = setTimeout(() => {
       timedOut = true;
       controller.abort();
-    }, this.timeout);
+    }, timeoutMs);
 
     // The timer stays armed until the body has been read, so a server that
     // sends headers and then stalls cannot hang the caller.
@@ -409,6 +416,7 @@ export class MispClient {
   // --- Attribute methods ---
 
   async searchAttributes(params: {
+    id?: string;
     value?: string;
     type?: string;
     category?: string;
@@ -418,12 +426,14 @@ export class MispClient {
     last?: string;
     limit?: number;
     page?: number;
+    timeoutMs?: number;
   }): Promise<MispAttribute[]> {
     const body: Record<string, unknown> = {
       returnFormat: "json",
       limit: params.limit ?? 50,
     };
 
+    if (params.id) body.id = params.id;
     if (params.value) body.value = params.value;
     if (params.type) body.type = params.type;
     if (params.category) body.category = params.category;
@@ -437,7 +447,9 @@ export class MispClient {
     const data = await this.request<AttributeSearchResponse>(
       "POST",
       "/attributes/restSearch",
-      body
+      body,
+      false,
+      params.timeoutMs
     );
     return data.response?.Attribute || [];
   }

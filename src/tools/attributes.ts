@@ -1,12 +1,22 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { MispClient } from "../client.js";
-import { limitInput, moreResultsNote, pageInput, BULK_CONFIRM_THRESHOLD, BULK_MAX_ATTRIBUTES, BULK_MAX_CONSECUTIVE_FAILURES, MAX_TAGS_PER_CALL } from "../limits.js";
+import { limitInput, moreResultsNote, pageInput, BULK_CONFIRM_THRESHOLD, BULK_MAX_ATTRIBUTES, BULK_MAX_CONSECUTIVE_FAILURES, MAX_TAGS_PER_CALL, ATTRIBUTE_MAX_CORRELATIONS } from "../limits.js";
 import { ToolRegistry } from "../tool-registry.js";
 import { trustedText } from "../untrusted.js";
 import { requireConfirmation, requireHardConfirmation, createMutationPolicy, type MutationPolicy } from "../guards.js";
 
 const UPDATE_FIELD_NAMES = ["value", "type", "category", "toIds", "comment", "disableCorrelation", "distribution"] as const;
+
+type AttributeCorrelation = { id: string; value: string; type: string; event_id: string };
+
+const isAttributeCorrelation = (entry: unknown): entry is AttributeCorrelation => {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
+  const correlation = entry as Partial<AttributeCorrelation>;
+  return [correlation.id, correlation.value, correlation.type, correlation.event_id].every(
+    (field) => typeof field === "string" && field.length > 0
+  );
+};
 
 const missingUpdateFields = (params: Record<string, unknown>): string | undefined =>
   UPDATE_FIELD_NAMES.every((name) => params[name] === undefined)
@@ -95,13 +105,51 @@ export function registerAttributeTools(
   // Get one attribute
   tools.add(
     "misp_get_attribute",
-    "Get one MISP attribute (IOC) by ID, including its tags",
+    `Get one MISP attribute (IOC) by ID, including its tags and up to ${ATTRIBUTE_MAX_CORRELATIONS} related attributes`,
     {
       attributeId: z.string().describe("Attribute ID to retrieve"),
     },
     async ({ attributeId }) => {
       try {
+        const startedAt = performance.now();
         const a = await client.getAttribute(attributeId);
+        let eventInfo: string | undefined;
+        let correlations: AttributeCorrelation[] | undefined;
+        let correlationsCapped = false;
+        let correlationsError: string | undefined;
+        try {
+          const remainingBudgetMs = client.requestTimeoutMs - (performance.now() - startedAt);
+          if (remainingBudgetMs <= 0) {
+            throw new Error("Correlation lookup budget expired");
+          }
+
+          const matches = await client.searchAttributes({
+            id: a.id,
+            includeCorrelations: true,
+            limit: 1,
+            timeoutMs: Math.min(5000, remainingBudgetMs),
+          });
+          const correlatedAttribute = matches.find(
+            (match) => match !== null && typeof match === "object" && match.id === a.id
+          );
+          if (correlatedAttribute) {
+            eventInfo = correlatedAttribute.Event?.info;
+            const candidateRelated = correlatedAttribute.RelatedAttribute;
+            const related = Array.isArray(candidateRelated)
+              ? candidateRelated.filter(isAttributeCorrelation)
+              : [];
+            const projected = related.slice(0, ATTRIBUTE_MAX_CORRELATIONS).map((correlation) => ({
+              id: correlation.id,
+              value: correlation.value,
+              type: correlation.type,
+              event_id: correlation.event_id,
+            }));
+            correlations = projected.length ? projected : undefined;
+            correlationsCapped = related.length > ATTRIBUTE_MAX_CORRELATIONS;
+          }
+        } catch {
+          correlationsError = "Correlations unavailable; attribute details are still available.";
+        }
 
         const result = {
           id: a.id,
@@ -117,6 +165,10 @@ export function registerAttributeTools(
           disable_correlation: a.disable_correlation,
           deleted: a.deleted,
           tags: (a.Tag || []).map((t) => t.name),
+          ...(eventInfo ? { event_info: eventInfo } : {}),
+          ...(correlations ? { correlations } : {}),
+          ...(correlationsCapped ? { correlations_capped: true } : {}),
+          ...(correlationsError ? { correlations_error: correlationsError } : {}),
         };
 
         return {
