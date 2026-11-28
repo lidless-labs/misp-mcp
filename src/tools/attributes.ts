@@ -101,11 +101,15 @@ export function registerAttributeTools(
     },
     async ({ attributeId }) => {
       try {
-        const [a, matches] = await Promise.all([
-          client.getAttribute(attributeId),
-          client.searchAttributes({ id: attributeId, includeCorrelations: true, limit: 1 }),
-        ]);
-        const correlatedAttribute = matches.find((match) => match.id === attributeId);
+        const a = await client.getAttribute(attributeId);
+        let correlatedAttribute: (typeof a) | undefined;
+        let correlationsError: string | undefined;
+        try {
+          const matches = await client.searchAttributes({ id: attributeId, includeCorrelations: true, limit: 1 });
+          correlatedAttribute = matches.find((match) => match.id === attributeId);
+        } catch {
+          correlationsError = "Correlations unavailable; attribute details are still available.";
+        }
         const related = correlatedAttribute?.RelatedAttribute || [];
         const correlations = related.slice(0, ATTRIBUTE_MAX_CORRELATIONS).map((correlation) => ({
           id: correlation.id,
@@ -131,6 +135,7 @@ export function registerAttributeTools(
           ...(correlatedAttribute?.Event?.info ? { event_info: correlatedAttribute.Event.info } : {}),
           ...(correlations.length ? { correlations } : {}),
           ...(related.length > ATTRIBUTE_MAX_CORRELATIONS ? { correlations_capped: true } : {}),
+          ...(correlationsError ? { correlations_error: correlationsError } : {}),
         };
 
         return {

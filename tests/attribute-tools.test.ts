@@ -31,6 +31,17 @@ function respond(body: unknown, status = 200) {
   );
 }
 
+function respondAttributeReadAndSearch(searchBody: unknown, searchStatus = 200) {
+  vi.mocked(fetch).mockReset().mockImplementation(async (input) => {
+    const isSearch = String(input).endsWith("/attributes/restSearch");
+    return {
+      ok: isSearch ? searchStatus >= 200 && searchStatus < 300 : true,
+      status: isSearch ? searchStatus : 200,
+      text: () => Promise.resolve(JSON.stringify(isSearch ? searchBody : { Attribute: attribute })),
+    } as Response;
+  });
+}
+
 function lastCall() {
   const [url, init] = vi.mocked(fetch).mock.calls[0] as unknown as [string, { method: string; body?: string }];
   return { url, method: init.method, body: init.body ? JSON.parse(init.body) : undefined };
@@ -145,6 +156,34 @@ describe("misp_get_attribute and misp_update_attribute tools", () => {
     expect(data.correlations_capped).toBe(true);
     expect(data.correlations[0]).toEqual({ id: "100", value: "related-0.example", type: "domain", event_id: "200" });
     expect(Object.keys(data.correlations[0]).sort()).toEqual(["event_id", "id", "type", "value"]);
+  });
+
+  it("misp_get_attribute selects its correlation row when restSearch returns multiple matches", async () => {
+    respondAttributeReadAndSearch({
+      response: {
+        Attribute: [
+          { ...attribute, id: "8", Event: { info: "Wrong event" }, RelatedAttribute: [{ id: "wrong" }] },
+          { ...attribute, Event: { info: "Owning event summary" }, RelatedAttribute: [{ id: "100", value: "related.example", type: "domain", event_id: "200" }] },
+        ],
+      },
+    });
+
+    const result = (await setup().handlers.get("misp_get_attribute")!({ attributeId: "7" })) as TextResult;
+    const data = JSON.parse(result.content[0].text);
+    expect(data.event_info).toBe("Owning event summary");
+    expect(data.correlations).toEqual([{ id: "100", value: "related.example", type: "domain", event_id: "200" }]);
+  });
+
+  it.each([403, 500])("misp_get_attribute preserves the direct result when correlation lookup returns HTTP %i", async (status) => {
+    respondAttributeReadAndSearch({ message: "sensitive upstream response body" }, status);
+
+    const result = (await setup().handlers.get("misp_get_attribute")!({ attributeId: "7" })) as TextResult;
+    const data = JSON.parse(result.content[0].text);
+    expect(result.isError).toBeUndefined();
+    expect(data).toMatchObject({ id: "7", event_id: "3", value: "bad.example", tags: ["tlp:amber"] });
+    expect(data.correlations_error).toBe("Correlations unavailable; attribute details are still available.");
+    expect(data).not.toHaveProperty("correlations");
+    expect(result.content[0].text).not.toContain("sensitive upstream response body");
   });
 
   it("misp_get_attribute reports an upstream error", async () => {
