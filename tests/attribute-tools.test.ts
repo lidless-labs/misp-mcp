@@ -112,12 +112,39 @@ describe("misp_get_attribute and misp_update_attribute tools", () => {
     vi.mocked(fetch).mockReset();
   });
 
-  it("misp_get_attribute returns the attribute and its tags", async () => {
-    respond({ Attribute: attribute });
+  it("misp_get_attribute returns the attribute, tags, and bounded correlations", async () => {
+    const related = Array.from({ length: 24 }, (_, index) => ({
+      id: String(100 + index),
+      value: `related-${index}.example`,
+      type: "domain",
+      event_id: String(200 + index),
+      uuid: "must-not-be-returned",
+      comment: "must not be returned",
+      Tag: [{ name: "must-not-be-returned" }],
+    }));
+    vi.mocked(fetch).mockReset().mockImplementation(async (input) => {
+      const url = String(input);
+      const body = url.endsWith("/attributes/restSearch")
+        ? { response: { Attribute: [{ ...attribute, RelatedAttribute: related }] } }
+        : { Attribute: attribute };
+      return {
+        ok: true,
+        status: 200,
+        text: () => Promise.resolve(JSON.stringify(body)),
+      } as Response;
+    });
     const result = (await setup().handlers.get("misp_get_attribute")!({ attributeId: "7" })) as TextResult;
     const data = JSON.parse(result.content[0].text);
     expect(data).toMatchObject({ id: "7", event_id: "3", value: "bad.example", tags: ["tlp:amber"] });
-    expect(data).not.toHaveProperty("correlations");
+    const searchCall = vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith("/attributes/restSearch"));
+    expect(searchCall).toBeDefined();
+    const [, searchInit] = searchCall as unknown as [string, { method: string; body: string }];
+    expect(searchInit.method).toBe("POST");
+    expect(JSON.parse(searchInit.body)).toEqual({ returnFormat: "json", limit: 1, id: "7", includeCorrelations: 1 });
+    expect(data.correlations).toHaveLength(20);
+    expect(data.correlations_capped).toBe(true);
+    expect(data.correlations[0]).toEqual({ id: "100", value: "related-0.example", type: "domain", event_id: "200" });
+    expect(Object.keys(data.correlations[0]).sort()).toEqual(["event_id", "id", "type", "value"]);
   });
 
   it("misp_get_attribute reports an upstream error", async () => {

@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { MispClient } from "../client.js";
-import { limitInput, moreResultsNote, pageInput, BULK_CONFIRM_THRESHOLD, BULK_MAX_ATTRIBUTES, BULK_MAX_CONSECUTIVE_FAILURES, MAX_TAGS_PER_CALL } from "../limits.js";
+import { limitInput, moreResultsNote, pageInput, BULK_CONFIRM_THRESHOLD, BULK_MAX_ATTRIBUTES, BULK_MAX_CONSECUTIVE_FAILURES, MAX_TAGS_PER_CALL, ATTRIBUTE_MAX_CORRELATIONS } from "../limits.js";
 import { ToolRegistry } from "../tool-registry.js";
 import { trustedText } from "../untrusted.js";
 import { requireConfirmation, requireHardConfirmation, createMutationPolicy, type MutationPolicy } from "../guards.js";
@@ -95,13 +95,23 @@ export function registerAttributeTools(
   // Get one attribute
   tools.add(
     "misp_get_attribute",
-    "Get one MISP attribute (IOC) by ID, including its tags",
+    `Get one MISP attribute (IOC) by ID, including its tags and up to ${ATTRIBUTE_MAX_CORRELATIONS} related attributes`,
     {
       attributeId: z.string().describe("Attribute ID to retrieve"),
     },
     async ({ attributeId }) => {
       try {
-        const a = await client.getAttribute(attributeId);
+        const [a, matches] = await Promise.all([
+          client.getAttribute(attributeId),
+          client.searchAttributes({ id: attributeId, includeCorrelations: true, limit: 1 }),
+        ]);
+        const related = matches.find((match) => match.id === attributeId)?.RelatedAttribute || [];
+        const correlations = related.slice(0, ATTRIBUTE_MAX_CORRELATIONS).map((correlation) => ({
+          id: correlation.id,
+          value: correlation.value,
+          type: correlation.type,
+          event_id: correlation.event_id,
+        }));
 
         const result = {
           id: a.id,
@@ -117,6 +127,8 @@ export function registerAttributeTools(
           disable_correlation: a.disable_correlation,
           deleted: a.deleted,
           tags: (a.Tag || []).map((t) => t.name),
+          ...(correlations.length ? { correlations } : {}),
+          ...(related.length > ATTRIBUTE_MAX_CORRELATIONS ? { correlations_capped: true } : {}),
         };
 
         return {

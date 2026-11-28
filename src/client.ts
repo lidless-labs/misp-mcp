@@ -409,6 +409,7 @@ export class MispClient {
   // --- Attribute methods ---
 
   async searchAttributes(params: {
+    id?: string;
     value?: string;
     type?: string;
     category?: string;
@@ -424,6 +425,7 @@ export class MispClient {
       limit: params.limit ?? 50,
     };
 
+    if (params.id) body.id = params.id;
     if (params.value) body.value = params.value;
     if (params.type) body.type = params.type;
     if (params.category) body.category = params.category;
