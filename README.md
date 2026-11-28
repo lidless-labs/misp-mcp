@@ -176,7 +176,7 @@ Verified against the server source (42 tools, registered in `src/tools/`).
 | Tool | Description |
 |------|-------------|
 | `misp_search_attributes` | Search IOCs across all events with type, category, and correlation filters. `limit` 1-500, `page` from 1 |
-| `misp_get_attribute` | Get one attribute by ID with its tags, owning event summary, and up to 20 related attributes; reports when the correlation list is capped |
+| `misp_get_attribute` | Get one attribute by ID with its tags, event summary and correlations |
 | `misp_update_attribute` | Edit an attribute in place (`value`, `type`, `category`, `toIds`, `comment`, `disableCorrelation`, `distribution`); at least one field required, no `confirm` flag, runs only when enabled in `MISP_ALLOWED_MUTATIONS` |
 | `misp_add_attribute` | Add a single IOC to an event |
 | `misp_add_attributes_bulk` | Add multiple IOCs to an event in one operation |

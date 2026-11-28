@@ -7,9 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-- `misp_get_attribute` includes the owning event summary and up to 20 related attributes from MISP attribute restSearch responses, and reports when the correlation list is capped (#29).
-
 ### Fixed
 - `misp_create_event` and `misp_add_attribute` return the created ID and tag outcomes if optional tagging fails. Event creation also reports a warning if the refresh after tagging fails.
 - `misp_get_related_events` excludes the source event from attribute matches and preloaded related events for both UUID and numeric lookups.
@@ -33,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Event report tools: `misp_list_event_reports` (`GET /eventReports/index/event_id:{eventId}`, scoped to one event on the server and bounded by `limit`), `misp_get_event_report` (`GET /eventReports/view/{id}`), and `misp_add_event_report` (`POST /eventReports/add/{eventId}`, content capped at 1 MB, no `confirm` flag, runs only when enabled in `MISP_ALLOWED_MUTATIONS`) (#19).
 - `misp_list_sightings` lists the sightings recorded on an event (`GET /sightings/index/{eventId}`) with type labels, source, date, and organisation name. `limit` (default 100, max 500) is applied client-side and the result notes when it truncated (#18).
-- `misp_get_attribute` reads one attribute by ID (`GET /attributes/view/{id}`) with its tags, and `misp_update_attribute` edits selected fields in place (`PUT /attributes/edit/{id}`) without deleting and re-adding the IOC. The update requires at least one field, cannot move the attribute to another event, needs no `confirm` flag, and runs only when enabled in `MISP_ALLOWED_MUTATIONS` (#17).
+- `misp_get_attribute` reads one attribute by ID (`GET /attributes/view/{id}`) with its tags, and `misp_update_attribute` edits selected fields in place (`PUT /attributes/edit/{id}`) without deleting and re-adding the IOC. The update requires at least one field, cannot move the attribute to another event, needs no `confirm` flag, and runs only when enabled in `MISP_ALLOWED_MUTATIONS` (#17). The read also returns the owning event's `info` and up to 50 correlations from the event view, with `correlation_count` reporting the total. Correlations are skipped when the attribute sets `disable_correlation`, and a failed event lookup leaves the attribute result intact (#29).
 - `MISP_MAX_RESPONSE_BYTES` (default 16 MiB) caps one response body. The request timeout now stays armed while the body is read, so a stalled response can no longer hang a call.
 
 ## [1.3.6] - 2026-07-17
