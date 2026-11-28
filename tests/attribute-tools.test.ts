@@ -158,6 +158,25 @@ describe("misp_get_attribute and misp_update_attribute tools", () => {
     expect(Object.keys(data.correlations[0]).sort()).toEqual(["event_id", "id", "type", "value"]);
   });
 
+  it("misp_get_attribute skips malformed correlations before applying the cap", async () => {
+    const valid = Array.from({ length: 20 }, (_, index) => ({
+      id: String(100 + index),
+      value: `related-${index}.example`,
+      type: "domain",
+      event_id: String(200 + index),
+    }));
+    respondAttributeReadAndSearch({
+      response: { Attribute: [{ ...attribute, RelatedAttribute: [{}, ...valid] }] },
+    });
+
+    const result = (await setup().handlers.get("misp_get_attribute")!({ attributeId: "7" })) as TextResult;
+    const data = JSON.parse(result.content[0].text);
+    expect(data.correlations).toHaveLength(20);
+    expect(data.correlations[0]).toEqual(valid[0]);
+    expect(data.correlations[19]).toEqual(valid[19]);
+    expect(data).not.toHaveProperty("correlations_capped");
+  });
+
   it("misp_get_attribute selects its correlation row when restSearch returns multiple matches", async () => {
     respondAttributeReadAndSearch({
       response: {
@@ -215,6 +234,13 @@ describe("misp_get_attribute and misp_update_attribute tools", () => {
 
   it("misp_get_attribute cancels a stalled correlation lookup within the remaining timeout budget", async () => {
     let searchWasAborted = false;
+    const requestTimeouts: number[] = [];
+    const realSetTimeout = globalThis.setTimeout;
+    const timeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    timeoutSpy.mockImplementation((...args) => {
+      requestTimeouts.push(Number(args[1]));
+      return realSetTimeout(...args);
+    });
     vi.mocked(fetch).mockReset().mockImplementation(async (input, init) => {
       if (String(input).endsWith("/attributes/restSearch")) {
         return await new Promise<Response>((_resolve, reject) => {
@@ -228,11 +254,21 @@ describe("misp_get_attribute and misp_update_attribute tools", () => {
       return {
         ok: true,
         status: 200,
-        text: () => Promise.resolve(JSON.stringify({ Attribute: attribute })),
+        text: () => new Promise((resolve) => realSetTimeout(() => resolve(JSON.stringify({ Attribute: attribute })), 40)),
       } as Response;
     });
 
-    const result = (await setup(ALLOW_ALL_MUTATIONS, 60).handlers.get("misp_get_attribute")!({ attributeId: "7" })) as TextResult;
+    let result: TextResult;
+    try {
+      result = (await setup(ALLOW_ALL_MUTATIONS, 180).handlers.get("misp_get_attribute")!({ attributeId: "7" })) as TextResult;
+      expect(requestTimeouts).toHaveLength(2);
+      expect(requestTimeouts[0]).toBe(180);
+      expect(requestTimeouts[1]).toBeGreaterThan(0);
+      expect(requestTimeouts[1]).toBeLessThan(requestTimeouts[0]);
+    } finally {
+      timeoutSpy.mockRestore();
+    }
+
     const data = JSON.parse(result.content[0].text);
     expect(searchWasAborted).toBe(true);
     expect(result.isError).toBeUndefined();

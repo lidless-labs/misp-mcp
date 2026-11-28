@@ -8,6 +8,16 @@ import { requireConfirmation, requireHardConfirmation, createMutationPolicy, typ
 
 const UPDATE_FIELD_NAMES = ["value", "type", "category", "toIds", "comment", "disableCorrelation", "distribution"] as const;
 
+type AttributeCorrelation = { id: string; value: string; type: string; event_id: string };
+
+const isAttributeCorrelation = (entry: unknown): entry is AttributeCorrelation => {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
+  const correlation = entry as Partial<AttributeCorrelation>;
+  return [correlation.id, correlation.value, correlation.type, correlation.event_id].every(
+    (field) => typeof field === "string" && field.length > 0
+  );
+};
+
 const missingUpdateFields = (params: Record<string, unknown>): string | undefined =>
   UPDATE_FIELD_NAMES.every((name) => params[name] === undefined)
     ? `Provide at least one field to update: ${UPDATE_FIELD_NAMES.join(", ")}.`
@@ -101,14 +111,14 @@ export function registerAttributeTools(
     },
     async ({ attributeId }) => {
       try {
-        const startedAt = Date.now();
+        const startedAt = performance.now();
         const a = await client.getAttribute(attributeId);
         let eventInfo: string | undefined;
-        let correlations: Array<{ id: string; value: string; type: string; event_id: string }> | undefined;
+        let correlations: AttributeCorrelation[] | undefined;
         let correlationsCapped = false;
         let correlationsError: string | undefined;
         try {
-          const remainingBudgetMs = client.requestTimeoutMs - (Date.now() - startedAt);
+          const remainingBudgetMs = client.requestTimeoutMs - (performance.now() - startedAt);
           if (remainingBudgetMs <= 0) {
             throw new Error("Correlation lookup budget expired");
           }
@@ -126,7 +136,7 @@ export function registerAttributeTools(
             eventInfo = correlatedAttribute.Event?.info;
             const candidateRelated = correlatedAttribute.RelatedAttribute;
             const related = Array.isArray(candidateRelated)
-              ? candidateRelated.filter((entry) => entry !== null && typeof entry === "object" && !Array.isArray(entry))
+              ? candidateRelated.filter(isAttributeCorrelation)
               : [];
             const projected = related.slice(0, ATTRIBUTE_MAX_CORRELATIONS).map((correlation) => ({
               id: correlation.id,
