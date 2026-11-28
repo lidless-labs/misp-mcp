@@ -105,7 +105,8 @@ export function registerAttributeTools(
           client.getAttribute(attributeId),
           client.searchAttributes({ id: attributeId, includeCorrelations: true, limit: 1 }),
         ]);
-        const related = matches.find((match) => match.id === attributeId)?.RelatedAttribute || [];
+        const correlatedAttribute = matches.find((match) => match.id === attributeId);
+        const related = correlatedAttribute?.RelatedAttribute || [];
         const correlations = related.slice(0, ATTRIBUTE_MAX_CORRELATIONS).map((correlation) => ({
           id: correlation.id,
           value: correlation.value,
@@ -127,6 +128,7 @@ export function registerAttributeTools(
           disable_correlation: a.disable_correlation,
           deleted: a.deleted,
           tags: (a.Tag || []).map((t) => t.name),
+          ...(correlatedAttribute?.Event?.info ? { event_info: correlatedAttribute.Event.info } : {}),
           ...(correlations.length ? { correlations } : {}),
           ...(related.length > ATTRIBUTE_MAX_CORRELATIONS ? { correlations_capped: true } : {}),
         };

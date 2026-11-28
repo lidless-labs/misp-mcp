@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- `misp_get_attribute` includes up to 20 related attributes from MISP attribute restSearch responses and reports when the correlation list is capped (#29).
+- `misp_get_attribute` includes the owning event summary and up to 20 related attributes from MISP attribute restSearch responses, and reports when the correlation list is capped (#29).
 
 ### Fixed
 - `misp_create_event` and `misp_add_attribute` return the created ID and tag outcomes if optional tagging fails. Event creation also reports a warning if the refresh after tagging fails.

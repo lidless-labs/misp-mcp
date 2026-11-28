@@ -125,7 +125,7 @@ describe("misp_get_attribute and misp_update_attribute tools", () => {
     vi.mocked(fetch).mockReset().mockImplementation(async (input) => {
       const url = String(input);
       const body = url.endsWith("/attributes/restSearch")
-        ? { response: { Attribute: [{ ...attribute, RelatedAttribute: related }] } }
+        ? { response: { Attribute: [{ ...attribute, Event: { info: "Owning event summary" }, RelatedAttribute: related }] } }
         : { Attribute: attribute };
       return {
         ok: true,
@@ -135,7 +135,7 @@ describe("misp_get_attribute and misp_update_attribute tools", () => {
     });
     const result = (await setup().handlers.get("misp_get_attribute")!({ attributeId: "7" })) as TextResult;
     const data = JSON.parse(result.content[0].text);
-    expect(data).toMatchObject({ id: "7", event_id: "3", value: "bad.example", tags: ["tlp:amber"] });
+    expect(data).toMatchObject({ id: "7", event_id: "3", value: "bad.example", tags: ["tlp:amber"], event_info: "Owning event summary" });
     const searchCall = vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith("/attributes/restSearch"));
     expect(searchCall).toBeDefined();
     const [, searchInit] = searchCall as unknown as [string, { method: string; body: string }];
