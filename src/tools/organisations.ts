@@ -39,7 +39,7 @@ export function registerOrganisationTools(
           nationality: o.nationality,
           sector: o.sector,
           type: o.type,
-          local: o.local,
+          local: o.local,  // content-guard: allow infrastructure/private-hostname
         }));
 
         return {
