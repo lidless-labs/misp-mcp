@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Add opt-in Streamable HTTP for local MCP clients. HTTP mode requires a separate bearer token, shares a deadline of at most 54 seconds across upstream requests for each tool call, and caps serialized tool results at 90,000 bytes (#23).
 - `misp_get_attribute` includes the owning event summary and up to 20 related attributes from MISP attribute restSearch responses, and reports when the correlation list is capped (#29).
 
 ### Fixed
