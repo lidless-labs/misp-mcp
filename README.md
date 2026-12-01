@@ -85,6 +85,14 @@ For Claude Desktop, Cursor, or any client that reads a JSON `mcpServers` block, 
 
 Claude Desktop reads this from `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) or `%APPDATA%\Claude\claude_desktop_config.json` (Windows). Restart the client after editing.
 
+### Streamable HTTP
+
+For a local HTTP MCP client such as Executor, start `npx -y misp-mcp --http` with the MISP configuration below and a separate `MISP_MCP_HTTP_TOKEN`. Generate a token with `openssl rand -hex 32`. Point the client at `http://127.0.0.1:3000/mcp` and set the `Authorization: Bearer <token>` header. The listener binds only to the IPv4 loopback interface. <!-- content-guard: allow infrastructure/loopback-ipv4 -->
+
+Each HTTP POST shares one deadline across request parsing, MISP requests, and reply preparation. The deadline is the lesser of `MISP_TIMEOUT` and 55 seconds. The server checks it before handing the prepared reply to the MCP SDK and aborts upstream I/O on expiry, cancellation, or disconnect. Synchronous work runs until it yields, and socket delivery depends on the SDK and client. Check MISP before retrying a timed-out write because MISP may already have accepted it. HTTP tool results are capped at 90,000 serialized UTF-8 bytes. Oversized results include a fenced preview and truncation metadata, so use narrower filters or smaller pages for the full data.
+
+Run `npx -y misp-mcp` for stdio. Both transports use the same tool registry, mutation allowlist, and confirmation gates.
+
 ### Prerequisites
 
 - Node.js 20 or later.
@@ -102,6 +110,8 @@ Claude Desktop reads this from `~/Library/Application Support/Claude/claude_desk
 | `MISP_ALLOWED_MUTATIONS` | No | empty (read-only) | Comma-separated list of state-changing tools the server may run (for example `misp_create_event,misp_add_attribute`), or `*` for all of them. Unknown names fail at startup. |
 | `MISP_MAX_RESPONSE_BYTES` | No | `16777216` | Strict cap on one MISP response body, in bytes (1024–268435456). Larger responses are aborted. |
 | `MISP_ALLOW_DESTRUCTIVE` | No | `false` | Accepts `true`, `1`, `false`, `0`, case-insensitive; any other value stops the server at startup. Set `true` to pre-authorize destructive tools so the per-call `confirm` flag is not required for tools that are already enabled by `MISP_ALLOWED_MUTATIONS`. Permanent (`hard`) deletes still require `confirmHard`. |
+| `MISP_MCP_HTTP_TOKEN` | HTTP only | - | Bearer token of at least 32 characters. Use a different value from `MISP_API_KEY`. |
+| `MISP_MCP_HTTP_PORT` | No | `3000` | Loopback listener port in `--http` mode. |
 
 Boolean variables (`MISP_VERIFY_SSL`, `MISP_ALLOW_DESTRUCTIVE`) share one parser: `true`, `1`, `false`, `0`, case-insensitive after trimming; unset or empty means the default. Any other value is rejected at startup with an error that names the variable. The MCP guard and the CLI gate use the same parser, so `MISP_ALLOW_DESTRUCTIVE=1` means the same thing in both.
 

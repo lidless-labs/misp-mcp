@@ -3,6 +3,8 @@
 // dispatcher from the npm undici package fails whenever the two versions
 // disagree on the dispatcher interface (e.g. Node 22 + undici 8 rejects every
 // request with "invalid onRequestStart method" before anything hits the wire).
+import { AsyncLocalStorage } from "node:async_hooks";
+import type { StreamableHttpPostBudget } from "@lidless-labs/effect-operator-kit/streamable-http";
 import { Agent, fetch, type Response } from "undici";
 import { MISP_MAX_RESPONSE_BYTES_DEFAULT, type MispConfig } from "./config.js";
 import { sanitizeErrorMessage } from "./safe-error.js";
@@ -96,6 +98,28 @@ class ResponseTooLargeError extends Error {
   }
 }
 
+const callContext = new AsyncLocalStorage<{
+  budget: StreamableHttpPostBudget;
+  signal: AbortSignal;
+}>();
+
+/** Propagate the transport budget and SDK lifecycle signal through the MISP client. */
+export function withMispHttpCall<T>(budget: StreamableHttpPostBudget, sdkSignal: AbortSignal, run: () => T): T {
+  return callContext.run({
+    budget,
+    signal: AbortSignal.any([budget.signal, sdkSignal]),
+  }, run);
+}
+
+function checkCallBudget(call: ReturnType<typeof callContext.getStore>): void {
+  if (!call) return;
+  const remaining = call.budget.remainingMs();
+  if (call.signal.reason?.name === "TimeoutError" || (remaining === 0 && !call.signal.aborted)) {
+    throw new Error("MCP HTTP call deadline exceeded. Check MISP before retrying a write.");
+  }
+  if (call.signal.aborted) throw new Error("MCP HTTP call cancelled. Check MISP before retrying a write.");
+}
+
 export class MispClient {
   private baseUrl: string;
   private apiKey: string;
@@ -115,6 +139,10 @@ export class MispClient {
 
   get requestTimeoutMs(): number {
     return this.timeout;
+  }
+
+  async dispose(): Promise<void> {
+    await this.dispatcher.destroy();
   }
 
   private async request<T>(
@@ -138,6 +166,8 @@ export class MispClient {
     rawResponse = false,
     timeoutMs = this.timeout
   ): Promise<T | string> {
+    const call = callContext.getStore();
+    checkCallBudget(call);
     const url = `${this.baseUrl}${path}`;
 
     const headers: Record<string, string> = {
@@ -147,6 +177,9 @@ export class MispClient {
     };
 
     const controller = new AbortController();
+    const signal = call
+      ? AbortSignal.any([call.signal, controller.signal])
+      : controller.signal;
     let timedOut = false;
     const timeoutId = setTimeout(() => {
       timedOut = true;
@@ -158,14 +191,17 @@ export class MispClient {
     try {
       let response: Response;
       try {
+        const requestBody = body ? JSON.stringify(body) : undefined;
+        checkCallBudget(call);
         response = await fetch(url, {
           method,
           headers,
-          body: body ? JSON.stringify(body) : undefined,
-          signal: controller.signal,
+          body: requestBody,
+          signal,
           dispatcher: this.dispatcher,
         });
       } catch (err) {
+        checkCallBudget(call);
         throw this.requestFailure(err, timedOut);
       }
 
@@ -173,9 +209,11 @@ export class MispClient {
       try {
         text = await this.readBody(response, controller);
       } catch (err) {
+        checkCallBudget(call);
         if (err instanceof ResponseTooLargeError) throw err;
         throw this.requestFailure(err, timedOut);
       }
+      checkCallBudget(call);
 
       if (!response.ok) {
         const statusMessages: Record<number, string> = {
