@@ -7,6 +7,7 @@ export default defineConfig({
   outDir: "dist",
   clean: true,
   sourcemap: true,
+  noExternal: [/^@lidless-labs\/effect-operator-kit(?:\/|$)/, /^effect$/],
   dts: true,
   banner: {
     js: "#!/usr/bin/env node",
