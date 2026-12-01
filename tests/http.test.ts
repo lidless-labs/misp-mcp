@@ -33,19 +33,25 @@ async function start(options: { allow?: string; deadlineMs?: number } = {}) {
   return http;
 }
 
-async function connect(options?: Parameters<typeof start>[0]) {
+async function connectWithTransport(options?: Parameters<typeof start>[0]) {
   const http = await start(options);
   const client = new Client({ name: "offline-http-test", version: "0.0.0" });
   teardown.push(() => client.close());
-  await client.connect(new StreamableHTTPClientTransport(new URL(http.url), {
+  const transport = new StreamableHTTPClientTransport(new URL(http.url), {
     requestInit: { headers: { Authorization: `Bearer ${token}` } },
-  }));
-  return client;
+  });
+  await client.connect(transport);
+  return { client, http, transport };
+}
+
+async function connect(options?: Parameters<typeof start>[0]) {
+  return (await connectWithTransport(options)).client;
 }
 
 afterEach(async () => {
   for (const close of teardown.splice(0).reverse()) await close();
   vi.mocked(mispFetch).mockReset();
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
 });
 
@@ -120,7 +126,7 @@ describe("MISP Streamable HTTP", () => {
         },
       })));
 
-    const result = await client.callTool({
+    await expect(client.callTool({
       name: "misp_create_event",
       arguments: {
         info: "offline",
@@ -129,12 +135,7 @@ describe("MISP Streamable HTTP", () => {
         analysis: 0,
         tags: ["first", "skipped"],
       },
-    });
-    const serialized = JSON.stringify(result);
-    expect(serialized).toContain("The event was created");
-    expect(serialized).toContain("MCP HTTP call deadline");
-    expect(serialized).toContain("unverified");
-    expect(serialized).toContain("skipped");
+    })).rejects.toThrow(/POST deadline exceeded/);
 
     expect(mispFetch).toHaveBeenCalledTimes(2);
     const [create, tag] = vi.mocked(mispFetch).mock.calls;
@@ -165,6 +166,65 @@ describe("MISP Streamable HTTP", () => {
     const rejected = expect(result).rejects.toThrow(/aborted/i);
     controller.abort();
     await Promise.all([aborted, rejected]);
+    expect(mispFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("cleans up upstream I/O when a POST disconnects and keeps the session usable", async () => {
+    const { client, http, transport } = await connectWithTransport();
+    const controller = new AbortController();
+    let putSignal!: (signal: AbortSignal) => void;
+    const dispatched = new Promise<AbortSignal>((resolve) => { putSignal = resolve; });
+    vi.mocked(mispFetch).mockImplementationOnce(async (_url, request) => {
+      const signal = request!.signal!;
+      putSignal(signal);
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    });
+
+    const result = globalThis.fetch(http.url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/json, text/event-stream",
+        "Content-Type": "application/json",
+        "Mcp-Session-Id": transport.sessionId!,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0", id: 100, method: "tools/call",
+        params: { name: "misp_get_event", arguments: { eventId: "7" } },
+      }),
+      signal: controller.signal,
+    });
+    const rejected = expect(result).rejects.toThrow(/aborted/i);
+    const upstream = await dispatched;
+    const aborted = new Promise<void>((resolve) => upstream.addEventListener("abort", () => resolve(), { once: true }));
+    controller.abort();
+    await Promise.all([aborted, rejected]);
+    expect(upstream.reason).toMatchObject({ name: "AbortError", message: "POST client disconnected" });
+    expect((await client.listTools()).tools).toHaveLength(Object.keys(TOOL_SPECS).length);
+  });
+
+  it("checks the 55-second cap after preparing a normal JSON-RPC tool reply", async () => {
+    const client = await connect();
+    const now = performance.now.bind(performance);
+    const stringify = JSON.stringify.bind(JSON);
+    let elapsed = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now() + elapsed);
+    vi.spyOn(JSON, "stringify").mockImplementation((...args) => {
+      const serialized = Reflect.apply(stringify, JSON, args);
+      const [value] = args;
+      if (value?.jsonrpc === "2.0" && value.result?.content?.[0]?.text?.includes("reply-clock-marker")) {
+        // Advance the monotonic clock during reply preparation without blocking the event loop.
+        elapsed = 55_000;
+      }
+      return serialized;
+    });
+    vi.mocked(mispFetch).mockResolvedValue(new Response("reply-clock-marker"));
+
+    await expect(client.callTool({ name: "misp_export_iocs", arguments: { format: "text" } }))
+      .rejects.toThrow(/POST deadline exceeded/);
+    expect(elapsed).toBe(55_000);
     expect(mispFetch).toHaveBeenCalledTimes(1);
   });
 

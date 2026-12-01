@@ -89,7 +89,7 @@ Claude Desktop reads this from `~/Library/Application Support/Claude/claude_desk
 
 For a local HTTP MCP client such as Executor, start `npx -y misp-mcp --http` with the MISP configuration below and a separate `MISP_MCP_HTTP_TOKEN`. Generate a token with `openssl rand -hex 32`. Point the client at `http://127.0.0.1:3000/mcp` and set the `Authorization: Bearer <token>` header. The listener binds only to the IPv4 loopback interface. <!-- content-guard: allow infrastructure/loopback-ipv4 -->
 
-Each HTTP tool call uses one deadline across its MISP requests. The server cancels upstream I/O after the lesser of `MISP_TIMEOUT` and 54 seconds, leaving one second for the reply. Check MISP before retrying a timed-out write because MISP may already have accepted it. HTTP tool results are capped at 90,000 serialized UTF-8 bytes. Oversized results include a fenced preview and truncation metadata, so use narrower filters or smaller pages for the full data.
+Each HTTP POST shares one deadline across request parsing, MISP requests, and reply preparation. The deadline is the lesser of `MISP_TIMEOUT` and 55 seconds. The server checks it before handing the prepared reply to the MCP SDK and aborts upstream I/O on expiry, cancellation, or disconnect. Synchronous work runs until it yields, and socket delivery depends on the SDK and client. Check MISP before retrying a timed-out write because MISP may already have accepted it. HTTP tool results are capped at 90,000 serialized UTF-8 bytes. Oversized results include a fenced preview and truncation metadata, so use narrower filters or smaller pages for the full data.
 
 Run `npx -y misp-mcp` for stdio. Both transports use the same tool registry, mutation allowlist, and confirmation gates.
 

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import {
   createStreamableHttpServer,
+  getStreamableHttpPostBudget,
   runStreamableHttpServer,
   type StreamableHttpOptions,
 } from "@lidless-labs/effect-operator-kit/streamable-http";
@@ -8,7 +9,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ReadResourceRequestSchema, type CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { getConfig, type MispConfig } from "./config.js";
-import { MispClient, withMispCallDeadline } from "./client.js";
+import { MispClient, withMispHttpCall } from "./client.js";
 import { createMutationPolicy, type MutationPolicy } from "./guards.js";
 import { boundHttpToolResult } from "./tool-registry.js";
 import { UNTRUSTED_NOTICE } from "./untrusted.js";
@@ -32,8 +33,7 @@ const packageJson = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
 ) as { version?: string };
 
-// Reserve one second of the 55-second budget for error handling and the HTTP reply.
-const HTTP_UPSTREAM_DEADLINE_MS = 54_000;
+const HTTP_POST_TIMEOUT_MS = 55_000;
 
 export interface MispServerDeps {
   config?: MispConfig;
@@ -46,7 +46,7 @@ export function createMispMcpServer(deps: MispServerDeps = {}): McpServer {
   return buildMispMcpServer(deps);
 }
 
-function buildMispMcpServer(deps: MispServerDeps, httpDeadlineMs?: number): McpServer {
+function buildMispMcpServer(deps: MispServerDeps, http = false): McpServer {
   const config = deps.config ?? getConfig();
   const client = deps.client ?? new MispClient(config);
   const mutations = deps.mutations ?? createMutationPolicy();
@@ -64,7 +64,7 @@ function buildMispMcpServer(deps: MispServerDeps, httpDeadlineMs?: number): McpS
     }
   );
 
-  if (httpDeadlineMs !== undefined) applyHttpLimits(server, httpDeadlineMs);
+  if (http) applyHttpLimits(server);
 
   registerEventTools(server, client, mutations);
   registerEventReportTools(server, client, mutations);
@@ -85,7 +85,7 @@ function buildMispMcpServer(deps: MispServerDeps, httpDeadlineMs?: number): McpS
   return server;
 }
 
-function applyHttpLimits({ server }: McpServer, deadlineMs: number): void {
+function applyHttpLimits({ server }: McpServer): void {
   const setHandler = server.setRequestHandler.bind(server);
   // Install before the SDK registers its tool and resource dispatchers, so HTTP
   // validation, all upstream work, and the result share the same call context.
@@ -95,10 +95,16 @@ function applyHttpLimits({ server }: McpServer, deadlineMs: number): void {
       setHandler(schema, handler);
       return;
     }
-    setHandler(schema, (request, extra) => withMispCallDeadline(deadlineMs, extra.signal, async () => {
-      const result = await handler(request, extra);
-      return toolCall ? boundHttpToolResult(result as CallToolResult) : result;
-    }));
+    setHandler(schema, (request, extra) => {
+      const budget = getStreamableHttpPostBudget();
+      if (!budget) throw new Error("MCP HTTP call has no POST budget");
+      return withMispHttpCall(budget, extra.signal, async () => {
+        const result = await handler(request, extra);
+        return toolCall && budget.remainingMs() > 0 && !extra.signal.aborted
+          ? boundHttpToolResult(result as CallToolResult)
+          : result;
+      });
+    });
   };
 }
 
@@ -112,7 +118,6 @@ function httpOptions(deps: MispHttpDeps): StreamableHttpOptions {
   const token = env.MISP_MCP_HTTP_TOKEN?.trim();
   if (!token) throw new Error("MISP_MCP_HTTP_TOKEN is required in HTTP mode");
   const mutations = deps.mutations ?? createMutationPolicy();
-  const deadlineMs = Math.min(config.timeout, HTTP_UPSTREAM_DEADLINE_MS);
 
   return {
     name: "misp-mcp",
@@ -121,10 +126,11 @@ function httpOptions(deps: MispHttpDeps): StreamableHttpOptions {
     host: "127.0.0.1", // content-guard: allow infrastructure/loopback-ipv4
     token,
     distinctFrom: [config.apiKey.trim()],
+    postTimeoutMs: Math.min(config.timeout, HTTP_POST_TIMEOUT_MS),
     createServer: () => {
       const client = new MispClient(config);
       return {
-        server: buildMispMcpServer({ config, client, mutations }, deadlineMs),
+        server: buildMispMcpServer({ config, client, mutations }, true),
         dispose: () => client.dispose(),
       };
     },

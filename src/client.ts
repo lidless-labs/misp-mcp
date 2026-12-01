@@ -4,6 +4,7 @@
 // disagree on the dispatcher interface (e.g. Node 22 + undici 8 rejects every
 // request with "invalid onRequestStart method" before anything hits the wire).
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { StreamableHttpPostBudget } from "@lidless-labs/effect-operator-kit/streamable-http";
 import { Agent, fetch, type Response } from "undici";
 import { MISP_MAX_RESPONSE_BYTES_DEFAULT, type MispConfig } from "./config.js";
 import { sanitizeErrorMessage } from "./safe-error.js";
@@ -98,26 +99,25 @@ class ResponseTooLargeError extends Error {
 }
 
 const callContext = new AsyncLocalStorage<{
-  deadline: AbortSignal;
-  expiresAt: number;
-  cancelled: AbortSignal;
+  budget: StreamableHttpPostBudget;
+  signal: AbortSignal;
 }>();
 
-/** Share one HTTP call deadline across every upstream request in that call. */
-export function withMispCallDeadline<T>(timeoutMs: number, cancelled: AbortSignal, run: () => T): T {
+/** Propagate the transport budget and SDK lifecycle signal through the MISP client. */
+export function withMispHttpCall<T>(budget: StreamableHttpPostBudget, sdkSignal: AbortSignal, run: () => T): T {
   return callContext.run({
-    deadline: AbortSignal.timeout(timeoutMs),
-    expiresAt: performance.now() + timeoutMs,
-    cancelled,
+    budget,
+    signal: AbortSignal.any([budget.signal, sdkSignal]),
   }, run);
 }
 
-function checkCallDeadline(call: ReturnType<typeof callContext.getStore>): void {
+function checkCallBudget(call: ReturnType<typeof callContext.getStore>): void {
   if (!call) return;
-  if (call.deadline.aborted || performance.now() >= call.expiresAt) {
+  const remaining = call.budget.remainingMs();
+  if (call.signal.reason?.name === "TimeoutError" || (remaining === 0 && !call.signal.aborted)) {
     throw new Error("MCP HTTP call deadline exceeded. Check MISP before retrying a write.");
   }
-  if (call.cancelled.aborted) throw new Error("MCP HTTP call cancelled. Check MISP before retrying a write.");
+  if (call.signal.aborted) throw new Error("MCP HTTP call cancelled. Check MISP before retrying a write.");
 }
 
 export class MispClient {
@@ -167,7 +167,7 @@ export class MispClient {
     timeoutMs = this.timeout
   ): Promise<T | string> {
     const call = callContext.getStore();
-    checkCallDeadline(call);
+    checkCallBudget(call);
     const url = `${this.baseUrl}${path}`;
 
     const headers: Record<string, string> = {
@@ -178,7 +178,7 @@ export class MispClient {
 
     const controller = new AbortController();
     const signal = call
-      ? AbortSignal.any([call.deadline, call.cancelled, controller.signal])
+      ? AbortSignal.any([call.signal, controller.signal])
       : controller.signal;
     let timedOut = false;
     const timeoutId = setTimeout(() => {
@@ -192,7 +192,7 @@ export class MispClient {
       let response: Response;
       try {
         const requestBody = body ? JSON.stringify(body) : undefined;
-        checkCallDeadline(call);
+        checkCallBudget(call);
         response = await fetch(url, {
           method,
           headers,
@@ -201,7 +201,7 @@ export class MispClient {
           dispatcher: this.dispatcher,
         });
       } catch (err) {
-        checkCallDeadline(call);
+        checkCallBudget(call);
         throw this.requestFailure(err, timedOut);
       }
 
@@ -209,11 +209,11 @@ export class MispClient {
       try {
         text = await this.readBody(response, controller);
       } catch (err) {
-        checkCallDeadline(call);
+        checkCallBudget(call);
         if (err instanceof ResponseTooLargeError) throw err;
         throw this.requestFailure(err, timedOut);
       }
-      checkCallDeadline(call);
+      checkCallBudget(call);
 
       if (!response.ok) {
         const statusMessages: Record<number, string> = {
