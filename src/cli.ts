@@ -1,5 +1,4 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { getConfig, type MispConfig } from "./config.js";
 import { MispClient } from "./client.js";
@@ -368,7 +367,17 @@ export async function run(rawArgs: string[], deps: Partial<MispCtrlDeps> = {}): 
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+function isCliEntry(scriptPath: string | undefined): boolean {
+  if (!scriptPath) return false;
+  try {
+    // npm installs both CLI aliases as links to this executable.
+    return realpathSync(scriptPath) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (import.meta.main === true || isCliEntry(process.argv[1])) {
   run(process.argv.slice(2)).then((code) => {
     process.exitCode = code;
   });

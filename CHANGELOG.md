@@ -7,11 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-02
+
+### Upgrading from 1.3.6
+
+- Existing write clients must explicitly allow the tool names they use in
+  `MISP_ALLOWED_MUTATIONS`. Allow only the required tools. Retain any
+  applicable per-call confirmations, including hard-delete confirmation.
+- Check the configured URL and boolean settings before restarting. The
+  server rejects invalid boolean values and requires HTTPS for remote MISP.
+- Local Streamable HTTP is opt-in and uses a bearer separate from the
+  upstream MISP credential. Stdio remains available without HTTP settings.
+
 ### Added
+- Read and list event reports, list event sightings, and update attributes
+  through the existing mutation gate. Adding an event report also uses that gate.
 - Add opt-in Streamable HTTP for local MCP clients. HTTP mode requires a separate bearer token and caps serialized tool results at 90,000 bytes. Each HTTP POST uses the lesser of `MISP_TIMEOUT` and 55 seconds for parsing, upstream I/O, and reply preparation (#23).
 - `misp_get_attribute` includes the owning event summary and up to 20 related attributes from MISP attribute restSearch responses, and reports when the correlation list is capped (#29).
 
 ### Fixed
+- Both CLI aliases now start when npm invokes them through installed symlinks.
 - `misp_create_event` and `misp_add_attribute` return the created ID and tag outcomes if optional tagging fails. Event creation also reports a warning if the refresh after tagging fails.
 - `misp_get_related_events` excludes the source event from attribute matches and preloaded related events for both UUID and numeric lookups.
 - Event and attribute searches suggest checking the next page after a short response because MISP can cap the requested limit (#30).
@@ -79,7 +94,8 @@ Released from the `fire/mispctrl-2026-07-06` branch; merged back to main as part
 - Export formats: CSV, STIX, Suricata, Snort, text, RPZ, and hash lists. MITRE ATT&CK galaxy cluster search and attachment. Bulk attribute add.
 - Configuration via `MISP_URL`, `MISP_API_KEY`, `MISP_VERIFY_SSL`, `MISP_TIMEOUT`, and `MISP_ALLOW_DESTRUCTIVE`.
 
-[Unreleased]: https://github.com/lidless-labs/misp-mcp/compare/v1.3.6...HEAD
+[Unreleased]: https://github.com/lidless-labs/misp-mcp/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/lidless-labs/misp-mcp/compare/v1.3.6...v2.0.0
 [1.3.6]: https://github.com/lidless-labs/misp-mcp/compare/v1.3.5...v1.3.6
 [1.3.5]: https://github.com/lidless-labs/misp-mcp/compare/v1.3.4...v1.3.5
 [1.3.4]: https://github.com/lidless-labs/misp-mcp/compare/v1.2.0...v1.3.4
