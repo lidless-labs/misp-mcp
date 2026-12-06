@@ -1,6 +1,6 @@
 {
   "name": "misp-mcp",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "MCP server for MISP threat intelligence platform - IOC lookups, event management, correlation discovery, and intelligence enrichment",
   "type": "module",
   "main": "dist/index.js",
@@ -38,7 +38,16 @@
     "security",
     "ioc",
     "indicators-of-compromise",
-    "malware-analysis"
+    "malware-analysis",
+    "misp-mcp",
+    "cti",
+    "blue-team",
+    "mcp-server",
+    "model-context-protocol",
+    "claude-code",
+    "cursor",
+    "ai-agents",
+    "lidless-labs"
   ],
   "engines": {
     "node": ">=20.18.1"
@@ -65,5 +74,6 @@
     "esbuild": "0.28.1",
     "hono": "4.13.16"
   },
-  "packageManager": "npm@10.9.7"
+  "packageManager": "npm@10.9.7",
+  "mcpName": "io.github.lidless-labs/misp-mcp"
 }

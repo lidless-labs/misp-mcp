@@ -78,6 +78,37 @@ The follow-up correlation lookup in `misp_get_attribute` gets up to five seconds
 
 [Mutation policy](src/guards.ts) · [Tool dispatch](src/tool-registry.ts) · [Security guidance](SECURITY.md)
 
+## Why not raw PyMISP or direct REST calls?
+
+| Approach | Agent safety | Warninglists and correlation | Local CLI included |
+| --- | --- | --- | --- |
+| **misp-mcp** | Gated writes, input validation, untrusted-data framing | Built-in search, correlation, warninglist check, and export tools | Yes (`mispctrl`) |
+| Custom `PyMISP` scripts | Up to each script | Manual per script | No |
+| MISP web UI | Human-only | Manual tab switching across events | No |
+
+Use `PyMISP` directly when writing scheduled ETL pipelines. Use `misp-mcp` when you want an AI client or shell operator (`mispctrl`) to query events, check warninglists, and correlate IOCs with explicit write boundaries.
+
+## FAQ
+
+**Does `misp-mcp` work with Claude Code, Claude Desktop, Cursor, and Codex?**
+Yes. Run `npx -y misp-mcp` over stdio, or enable loopback Streamable HTTP with bearer authentication.
+
+**Can an agent publish or delete MISP events by default?**
+No. Destructive and state-changing actions stay gated behind explicit configuration and confirmation flags.
+
+**Does my MISP data leave the network?**
+`misp-mcp` runs locally on your machine and connects straight to your configured `MISP_URL`. Only the tool output you return to your chosen LLM client leaves the host.
+
+## Part of Lidless Labs
+
+`misp-mcp` is maintained by [Lidless Labs](https://lidless.dev) ([GitHub](https://github.com/lidless-labs)). Related SOC and threat-intel tools:
+
+- [soc-stack](https://github.com/lidless-labs/soc-stack) - one-command Proxmox SOC lab with Wazuh, TheHive, Cortex, MISP, Zeek, and Suricata
+- [wazuh-mcp](https://github.com/lidless-labs/wazuh-mcp) - read-only Wazuh SIEM/XDR alerts, agents, and CVE queries over MCP
+- [thehive-mcp](https://github.com/lidless-labs/thehive-mcp) - TheHive 5 case management and alert triage over MCP
+- [cortex-mcp](https://github.com/lidless-labs/cortex-mcp) - Cortex observable analyzer detonation and verdicts over MCP
+- [mitre-mcp](https://github.com/lidless-labs/mitre-mcp) - local MITRE ATT&CK technique mapping and threat group profiling
+
 ## Development
 
 Run these commands from the source checkout. The default test suite uses mocks.

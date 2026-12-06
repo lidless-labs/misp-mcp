@@ -1,0 +1,38 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.lidless-labs/misp-mcp",
+  "title": "MISP Threat Intel MCP Server",
+  "description": "MISP threat intelligence MCP server for event search, IOC correlation, warninglists, and exports.",
+  "version": "2.0.1",
+  "websiteUrl": "https://lidless.dev/misp-mcp",
+  "repository": {
+    "url": "https://github.com/lidless-labs/misp-mcp",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "misp-mcp",
+      "version": "2.0.1",
+      "runtimeHint": "npx",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "MISP_URL",
+          "description": "Configuration value for MISP_URL",
+          "isRequired": true,
+          "isSecret": false
+        },
+        {
+          "name": "MISP_API_KEY",
+          "description": "Configuration value for MISP_API_KEY",
+          "isRequired": true,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}
